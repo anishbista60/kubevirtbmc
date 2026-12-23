@@ -5,6 +5,10 @@ on:
     types:
     - opened
     - synchronize
+  # TEMPORARY: run CI on this branch without a PR. Revert before merging.
+  push:
+    branches:
+    - test/chainsaw-controller-e2e
 
 jobs:
   build-pr:
