@@ -1,0 +1,10 @@
+# The agent Deployment has finished rolling out its latest spec.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: testvm-virtbmc
+(metadata.generation == status.observedGeneration): true
+status:
+  updatedReplicas: 1
+  readyReplicas: 1
+  availableReplicas: 1

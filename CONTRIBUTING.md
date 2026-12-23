@@ -162,6 +162,16 @@ make e2e-test              # Run e2e tests against the existing cluster
 make e2e-teardown          # Delete the kind cluster
 ```
 
+The controller tests are [Chainsaw](https://kyverno.github.io/chainsaw/) tests in `test/chainsaw`, one directory per scenario. The agent tests are Go tests in `test/virtbmc-agent`. To work on the controller tests alone:
+
+```bash
+make e2e-test-controller                      # Prepare the cluster and run every controller test
+make e2e-test-controller CHAINSAW_ARGS="--include-test-regex chainsaw/ipmi"  # Run a single test
+bin/chainsaw lint test -f test/chainsaw/ipmi/chainsaw-test.yaml      # Check a test file without a cluster
+```
+
+`make e2e-test-controller-go` runs the original Go version of the controller tests, which stays in CI until the Chainsaw one has proven stable.
+
 #### Running the Controller Locally
 
 ```bash

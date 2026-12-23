@@ -1,0 +1,77 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/kyverno/chainsaw/v0.2.15/.schemas/json/test-chainsaw-v1alpha1.json
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: network-ref
+  labels:
+    requires: multus
+spec:
+  description: networkRef attaches, changes and removes an extra Multus network, and reports one that is missing.
+  steps:
+  - name: create the BMC
+    use:
+      template: ../_shared/create-bmc.yaml
+  - name: create the networks
+    try:
+    - apply:
+        file: networks.yaml
+    - error:
+        resource:
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            labels:
+              kubevirt.io/virtualmachinebmc-name: test-bmc
+            (annotations."k8s.v1.cni.cncf.io/networks" != null): true
+  - name: add networkRef
+    use:
+      template: attach-network.yaml
+      with:
+        bindings:
+        - name: network
+          value: test-multus-network
+  - name: change networkRef
+    use:
+      template: attach-network.yaml
+      with:
+        bindings:
+        - name: network
+          value: updated-multus-network
+  - name: remove networkRef
+    use:
+      template: detach-network.yaml
+  - name: point networkRef at a missing network
+    try:
+    - script:
+        content: kubectl get pod -l kubevirt.io/virtualmachinebmc-name=test-bmc -n $NAMESPACE -o json
+        outputs:
+        - name: before
+          value: (json_parse($stdout).items[0])
+    - patch:
+        resource:
+          apiVersion: bmc.kubevirt.io/v1beta1
+          kind: VirtualMachineBMC
+          metadata:
+            name: test-bmc
+          spec:
+            networkRef: missing-multus-network
+    - assert:
+        resource:
+          apiVersion: bmc.kubevirt.io/v1beta1
+          kind: VirtualMachineBMC
+          metadata:
+            name: test-bmc
+          status:
+            (conditions[?type == 'NetworkAttached']):
+            - status: "False"
+              reason: NetworkAttachmentDefinitionNotFound
+    # The Recreate strategy removes the serving Pod before starting a new one.
+    - error:
+        resource:
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            name: ($before.metadata.name)
+  - name: recover by removing networkRef
+    use:
+      template: detach-network.yaml

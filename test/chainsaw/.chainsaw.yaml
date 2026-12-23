@@ -1,0 +1,30 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/kyverno/chainsaw/v0.2.15/.schemas/json/configuration-chainsaw-v1alpha2.json
+apiVersion: chainsaw.kyverno.io/v1alpha2
+kind: Configuration
+metadata:
+  name: kubevirtbmc-e2e
+spec:
+  # Every test gets its own namespace, so tests can run side by side.
+  execution:
+    parallel: 4
+  timeouts:
+    apply: 60s
+    assert: 90s
+    cleanup: 120s
+    delete: 120s
+    error: 90s
+    exec: 60s
+  error:
+    catch:
+    - describe:
+        apiVersion: bmc.kubevirt.io/v1beta1
+        kind: VirtualMachineBMC
+    - get:
+        apiVersion: v1
+        kind: Pod
+        format: yaml
+    - events: {}
+    - podLogs:
+        namespace: kubevirtbmc-system
+        selector: control-plane=controller-manager
+        tail: 100

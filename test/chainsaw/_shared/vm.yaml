@@ -1,0 +1,32 @@
+apiVersion: kubevirt.io/v1
+kind: VirtualMachine
+metadata:
+  name: testvm
+spec:
+  runStrategy: ($runStrategy)
+  template:
+    spec:
+      terminationGracePeriodSeconds: 3
+      domain:
+        memory:
+          guest: 256Mi
+        resources:
+          requests:
+            memory: 256Mi
+        devices:
+          disks:
+          - name: containerdisk
+            disk:
+              bus: virtio
+          interfaces:
+          - name: default
+            masquerade: {}
+          rng: {}
+      volumes:
+      - name: containerdisk
+        containerDisk:
+          image: quay.io/kubevirt/fedora-with-test-tooling-container-disk:devel
+          imagePullPolicy: IfNotPresent
+      networks:
+      - name: default
+        pod: {}

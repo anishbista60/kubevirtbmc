@@ -186,11 +186,28 @@ else
 	$(KIND) delete cluster --name kvbmc-e2e
 endif
 
+.PHONY: e2e-prepare
+e2e-prepare: manifests kustomize kind ## Load the built images and install KubeVirt, cert-manager, Multus and the controller into the e2e cluster.
+	@KIND="$(KIND)" KUBECTL="$(KUBECTL)" MGR_IMG="$(MGR_IMG)" AGT_IMG="$(AGT_IMG)" ./hack/e2e-prepare.sh
+
+# Extra flags for `chainsaw test`. For example, without Multus or a LoadBalancer
+# provider: CHAINSAW_ARGS="--selector requires!=multus,requires!=load-balancer"
+CHAINSAW_ARGS ?=
+
+.PHONY: e2e-test-controller
+e2e-test-controller: chainsaw e2e-prepare ## Run the controller end-to-end tests (Chainsaw).
+	$(CHAINSAW) test --config test/chainsaw/.chainsaw.yaml $(CHAINSAW_ARGS) test/chainsaw
+
+# TODO: remove together with test/virtbmc-controller once the Chainsaw suite has
+# proven stable in CI.
+.PHONY: e2e-test-controller-go
+e2e-test-controller-go: generate fmt vet kind ## Run the original Go controller end-to-end tests.
+	go test -v -count=1 -timeout 15m ./test/virtbmc-controller/...
+
 .PHONY: e2e-test
-e2e-test: generate fmt vet kind ## Run end-to-end tests in managed mode (controller first, then agent: IPMI, Redfish, Virtual Media).
+e2e-test: generate fmt vet kind e2e-test-controller ## Run end-to-end tests in managed mode (controller first, then agent: IPMI, Redfish, Virtual Media).
 	# -count=1: e2e inputs (Kind cluster state) are invisible to the go test
 	# result cache.
-	go test -v -count=1 -timeout 15m ./test/virtbmc-controller/...
 	go test -v -count=1 -timeout 15m ./test/virtbmc-agent/...
 
 .PHONY: e2e-test-standalone
@@ -358,6 +375,7 @@ ENVTEST ?= $(LOCALBIN)/setup-envtest
 KIND ?= $(LOCALBIN)/kind
 MOCKGEN ?= $(LOCALBIN)/mockgen
 CLOUD_PROVIDER_KIND ?= $(LOCALBIN)/cloud-provider-kind
+CHAINSAW ?= $(LOCALBIN)/chainsaw
 CLOUD_PROVIDER_KIND_PID_FILE ?= $(LOCALBIN)/cloud-provider-kind.pid
 CLOUD_PROVIDER_KIND_LOG_FILE ?= $(LOCALBIN)/cloud-provider-kind.log
 
@@ -367,6 +385,7 @@ CONTROLLER_TOOLS_VERSION ?= v0.21.0
 KIND_VERSION ?= v0.32.0
 MOCKGEN_VERSION ?= v0.6.0
 CLOUD_PROVIDER_KIND_VERSION ?= v0.11.1
+CHAINSAW_VERSION ?= v0.2.15
 
 .PHONY: kustomize
 kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary. If wrong version is installed, it will be removed before downloading.
@@ -400,6 +419,16 @@ kind: $(LOCALBIN) ## Download kind locally if necessary. If wrong version is ins
 mockgen: $(MOCKGEN) ## Download mockgen locally if necessary.
 $(MOCKGEN): $(LOCALBIN)
 	test -s $(LOCALBIN)/mockgen || GOBIN=$(LOCALBIN) go install go.uber.org/mock/mockgen@$(MOCKGEN_VERSION)
+
+# Uses the release binary: building Chainsaw from source takes several minutes.
+# Releases report their version without the leading "v".
+.PHONY: chainsaw
+chainsaw: $(LOCALBIN) ## Download chainsaw locally if necessary. If wrong version is installed, it will be replaced.
+	@if ! test -x "$(CHAINSAW)" || ! "$(CHAINSAW)" version | grep -qF "$(CHAINSAW_VERSION:v%=%)"; then \
+		echo "Downloading chainsaw $(CHAINSAW_VERSION)..."; \
+		curl -fsSL "https://github.com/kyverno/chainsaw/releases/download/$(CHAINSAW_VERSION)/chainsaw_$$(go env GOOS)_$$(go env GOARCH).tar.gz" \
+			| tar -xz -C "$(LOCALBIN)" chainsaw; \
+	fi
 
 .PHONY: cloud-provider-kind
 cloud-provider-kind: $(CLOUD_PROVIDER_KIND) ## Download cloud-provider-kind locally if necessary. Provides LoadBalancer Service support for kind clusters.

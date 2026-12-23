@@ -1,0 +1,31 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/kyverno/chainsaw/v0.2.15/.schemas/json/test-chainsaw-v1alpha1.json
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: readiness
+spec:
+  description: The controller-manager is available and its webhook Service has a ready endpoint.
+  steps:
+  - name: controller-manager is available
+    try:
+    - assert:
+        resource:
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: kubevirtbmc-controller-manager
+            namespace: kubevirtbmc-system
+          status:
+            (conditions[?type == 'Available']):
+            - status: "True"
+  - name: webhook endpoint is ready
+    try:
+    - assert:
+        resource:
+          apiVersion: discovery.k8s.io/v1
+          kind: EndpointSlice
+          metadata:
+            namespace: kubevirtbmc-system
+            labels:
+              kubernetes.io/service-name: kubevirtbmc-webhook-service
+          (length((endpoints || `[]`)[?conditions.ready]) > `0`): true

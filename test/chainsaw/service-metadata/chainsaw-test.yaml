@@ -1,0 +1,66 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/kyverno/chainsaw/v0.2.15/.schemas/json/test-chainsaw-v1alpha1.json
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: service-metadata
+spec:
+  description: Service labels and annotations are patched in place, keeping the labels the controller relies on.
+  steps:
+  - name: create the BMC
+    use:
+      template: ../_shared/create-bmc.yaml
+  - name: set, then change, labels and annotations
+    try:
+    - script:
+        content: kubectl get service testvm-virtbmc -n $NAMESPACE -o json
+        outputs:
+        - name: before
+          value: (json_parse($stdout))
+    - patch:
+        resource:
+          apiVersion: bmc.kubevirt.io/v1beta1
+          kind: VirtualMachineBMC
+          metadata:
+            name: test-bmc
+          spec:
+            service:
+              labels:
+                custom-label: foo
+              annotations:
+                custom-annotation: bar
+    - assert:
+        resource:
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: testvm-virtbmc
+            uid: ($before.metadata.uid)
+            labels:
+              custom-label: foo
+              kubevirt.io/virtualmachinebmc-name: test-bmc
+            annotations:
+              custom-annotation: bar
+    - patch:
+        resource:
+          apiVersion: bmc.kubevirt.io/v1beta1
+          kind: VirtualMachineBMC
+          metadata:
+            name: test-bmc
+          spec:
+            service:
+              labels:
+                custom-label: baz
+              annotations:
+                custom-annotation: qux
+    - assert:
+        resource:
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: testvm-virtbmc
+            uid: ($before.metadata.uid)
+            labels:
+              custom-label: baz
+              kubevirt.io/virtualmachinebmc-name: test-bmc
+            annotations:
+              custom-annotation: qux

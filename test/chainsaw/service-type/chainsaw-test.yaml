@@ -1,0 +1,94 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/kyverno/chainsaw/v0.2.15/.schemas/json/test-chainsaw-v1alpha1.json
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: service-type
+  labels:
+    requires: load-balancer
+spec:
+  description: >-
+    Changing the Service type re-creates the Service and updates the reported
+    IPs. Needs a LoadBalancer provider (cloud-provider-kind in `make e2e-setup`).
+  steps:
+  - name: create the BMC
+    use:
+      template: ../_shared/create-bmc.yaml
+  - name: defaults to ClusterIP
+    try:
+    - assert:
+        resource:
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: testvm-virtbmc
+          spec:
+            type: ClusterIP
+    - assert:
+        file: cluster-ip-status.yaml
+  - name: switch to LoadBalancer
+    try:
+    - script:
+        content: kubectl get service testvm-virtbmc -n $NAMESPACE -o json
+        outputs:
+        - name: before
+          value: (json_parse($stdout))
+    - patch:
+        resource:
+          apiVersion: bmc.kubevirt.io/v1beta1
+          kind: VirtualMachineBMC
+          metadata:
+            name: test-bmc
+          spec:
+            service:
+              type: LoadBalancer
+    - assert:
+        resource:
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: testvm-virtbmc
+            (uid != $before.metadata.uid): true
+          spec:
+            type: LoadBalancer
+          status:
+            loadBalancer:
+              (ingress[0].ip != null): true
+    - assert:
+        resource:
+          apiVersion: bmc.kubevirt.io/v1beta1
+          kind: VirtualMachineBMC
+          metadata:
+            name: test-bmc
+          status:
+            (clusterIP != null): true
+            (loadBalancerIP != null): true
+            (conditions[?type == 'ServiceReady']):
+            - status: "True"
+              reason: ServiceReady
+  - name: switch back to ClusterIP
+    try:
+    - script:
+        content: kubectl get service testvm-virtbmc -n $NAMESPACE -o json
+        outputs:
+        - name: before
+          value: (json_parse($stdout))
+    - patch:
+        resource:
+          apiVersion: bmc.kubevirt.io/v1beta1
+          kind: VirtualMachineBMC
+          metadata:
+            name: test-bmc
+          spec:
+            service:
+              type: ClusterIP
+    - assert:
+        resource:
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: testvm-virtbmc
+            (uid != $before.metadata.uid): true
+          spec:
+            type: ClusterIP
+    - assert:
+        file: cluster-ip-status.yaml

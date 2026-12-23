@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/kyverno/chainsaw/v0.2.15/.schemas/json/test-chainsaw-v1alpha1.json
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: service-recreate
+spec:
+  description: A Service deleted by hand is re-created and the BMC status follows its new ClusterIP.
+  steps:
+  - name: create the BMC
+    use:
+      template: ../_shared/create-bmc.yaml
+  - name: delete the Service
+    try:
+    - script:
+        content: kubectl get service testvm-virtbmc -n $NAMESPACE -o json
+        outputs:
+        - name: before
+          value: (json_parse($stdout))
+    - assert:
+        resource:
+          apiVersion: bmc.kubevirt.io/v1beta1
+          kind: VirtualMachineBMC
+          metadata:
+            name: test-bmc
+          status:
+            clusterIP: ($before.spec.clusterIP)
+    # Not a `delete` operation: that waits for the name to disappear, and the
+    # controller may re-create the Service before Chainsaw notices.
+    - script:
+        content: kubectl delete service testvm-virtbmc -n $NAMESPACE --wait=false
+    - assert:
+        resource:
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: testvm-virtbmc
+            (uid != $before.metadata.uid): true
+          spec:
+            type: ClusterIP
+            (clusterIP != null): true
+    - script:
+        content: kubectl get service testvm-virtbmc -n $NAMESPACE -o json
+        outputs:
+        - name: after
+          value: (json_parse($stdout))
+    - assert:
+        resource:
+          apiVersion: bmc.kubevirt.io/v1beta1
+          kind: VirtualMachineBMC
+          metadata:
+            name: test-bmc
+          status:
+            clusterIP: ($after.spec.clusterIP)

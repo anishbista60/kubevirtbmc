@@ -1,0 +1,111 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/kyverno/chainsaw/v0.2.15/.schemas/json/test-chainsaw-v1alpha1.json
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: bmc-lifecycle
+spec:
+  description: >-
+    A VirtualMachineBMC gets its agent resources, loses the agent when the VM is
+    deleted and gets it back when the VM is re-created.
+  bindings:
+  - name: runStrategy
+    value: Always
+  steps:
+  - name: boot the VM
+    try:
+    - apply:
+        file: ../_shared/vm.yaml
+    - assert:
+        # The first boot pulls the VM image, which is over 500 MB.
+        timeout: 10m
+        resource:
+          apiVersion: kubevirt.io/v1
+          kind: VirtualMachineInstance
+          metadata:
+            name: testvm
+          status:
+            phase: Running
+  - name: create the BMC
+    use:
+      template: ../_shared/create-bmc.yaml
+      with:
+        bindings:
+        - name: runStrategy
+          value: Always
+  - name: RBAC resources and status conditions
+    try:
+    - assert:
+        resource:
+          apiVersion: v1
+          kind: ServiceAccount
+          metadata:
+            name: testvm-virtbmc
+    - assert:
+        resource:
+          apiVersion: rbac.authorization.k8s.io/v1
+          kind: RoleBinding
+          metadata:
+            name: testvm-virtbmc-rolebinding
+          subjects:
+          - kind: ServiceAccount
+            name: testvm-virtbmc
+            namespace: ($namespace)
+    - assert:
+        resource:
+          apiVersion: bmc.kubevirt.io/v1beta1
+          kind: VirtualMachineBMC
+          metadata:
+            name: test-bmc
+          status:
+            (conditions[?type == 'VirtualMachineAvailable']):
+            - status: "True"
+            (conditions[?type == 'SecretAvailable']):
+            - status: "True"
+            (conditions[?type == 'ServiceReady']):
+            - status: "True"
+  - name: delete the VM
+    try:
+    - delete:
+        ref:
+          apiVersion: kubevirt.io/v1
+          kind: VirtualMachine
+          name: testvm
+    - error:
+        file: ../_shared/agent-deployment.yaml
+    - error:
+        file: ../_shared/agent-service.yaml
+    - assert:
+        resource:
+          apiVersion: bmc.kubevirt.io/v1beta1
+          kind: VirtualMachineBMC
+          metadata:
+            name: test-bmc
+          status:
+            (conditions[?type == 'VirtualMachineAvailable']):
+            - status: "False"
+              reason: VirtualMachineNotFound
+  - name: re-create the VM
+    try:
+    - apply:
+        file: ../_shared/vm.yaml
+    - assert:
+        resource:
+          apiVersion: kubevirt.io/v1
+          kind: VirtualMachineInstance
+          metadata:
+            name: testvm
+          status:
+            phase: Running
+    - assert:
+        resource:
+          apiVersion: bmc.kubevirt.io/v1beta1
+          kind: VirtualMachineBMC
+          metadata:
+            name: test-bmc
+          status:
+            (conditions[?type == 'VirtualMachineAvailable']):
+            - status: "True"
+    - assert:
+        file: ../_shared/agent-ready.yaml
+    - assert:
+        file: ../_shared/agent-service.yaml

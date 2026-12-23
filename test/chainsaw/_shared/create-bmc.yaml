@@ -1,0 +1,24 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/kyverno/chainsaw/v0.2.15/.schemas/json/steptemplate-chainsaw-v1alpha1.json
+# Creates the VM, Secret and VirtualMachineBMC and waits for the agent.
+# The VM is halted unless a test asks otherwise: the controller only needs it to
+# exist, and booting one per test would be slow. File paths are relative to the
+# test that uses this template.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: StepTemplate
+metadata:
+  name: create-bmc
+spec:
+  bindings:
+  - name: runStrategy
+    value: Halted
+  try:
+  - apply:
+      file: ../_shared/vm.yaml
+  - apply:
+      file: ../_shared/secret.yaml
+  - apply:
+      file: ../_shared/bmc.yaml
+  - assert:
+      file: ../_shared/agent-ready.yaml
+  - assert:
+      file: ../_shared/agent-service.yaml

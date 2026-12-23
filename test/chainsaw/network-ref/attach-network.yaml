@@ -1,0 +1,114 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/kyverno/chainsaw/v0.2.15/.schemas/json/steptemplate-chainsaw-v1alpha1.json
+# Points networkRef at $network, waits for the agent Pod to be replaced with one
+# attached to it, then calls Redfish over that network.
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: StepTemplate
+metadata:
+  name: attach-network
+spec:
+  try:
+  - script:
+      content: kubectl get pod -l kubevirt.io/virtualmachinebmc-name=test-bmc -n $NAMESPACE -o json
+      outputs:
+      - name: before
+        value: (json_parse($stdout).items[0])
+  - patch:
+      resource:
+        apiVersion: bmc.kubevirt.io/v1beta1
+        kind: VirtualMachineBMC
+        metadata:
+          name: test-bmc
+        spec:
+          networkRef: ($network)
+  - assert:
+      resource:
+        apiVersion: apps/v1
+        kind: Deployment
+        metadata:
+          name: testvm-virtbmc
+        spec:
+          template:
+            metadata:
+              annotations:
+                k8s.v1.cni.cncf.io/networks: ($network)
+  - assert:
+      resource:
+        apiVersion: v1
+        kind: Pod
+        metadata:
+          labels:
+            kubevirt.io/virtualmachinebmc-name: test-bmc
+          (uid != $before.metadata.uid): true
+          (json_parse(annotations."k8s.v1.cni.cncf.io/network-status" || '[]')[].name | contains(@, join('/', [$namespace, $network]))): true
+        status:
+          phase: Running
+          (conditions[?type == 'Ready']):
+          - status: "True"
+  - assert:
+      resource:
+        apiVersion: bmc.kubevirt.io/v1beta1
+        kind: VirtualMachineBMC
+        metadata:
+          name: test-bmc
+        status:
+          network:
+            name: (join('/', [$namespace, $network]))
+            (interface != null): true
+            (length(ips || `[]`) > `0`): true
+          (conditions[?type == 'NetworkAttached']):
+          - status: "True"
+            reason: NetworkAttached
+  - script:
+      content: kubectl get virtualmachinebmc test-bmc -n $NAMESPACE -o json
+      outputs:
+      - name: bmc
+        value: (json_parse($stdout))
+  - script:
+      content: kubectl get pod -l kubevirt.io/virtualmachinebmc-name=test-bmc -n $NAMESPACE -o json
+      outputs:
+      - name: agent
+        value: (json_parse($stdout).items[0])
+  - apply:
+      resource:
+        apiVersion: v1
+        kind: Pod
+        metadata:
+          name: (join('-', ['redfish-client', $network]))
+          annotations:
+            k8s.v1.cni.cncf.io/networks: ($network)
+        spec:
+          # Bridge networks are node-local.
+          nodeName: ($agent.spec.nodeName)
+          restartPolicy: Never
+          containers:
+          - name: curl
+            image: curlimages/curl:latest
+            env:
+            - name: BMC_IP
+              value: ($bmc.status.network.ips[0])
+            - name: BMC_USERNAME
+              valueFrom:
+                secretKeyRef:
+                  name: bmc-credentials-secret
+                  key: username
+            - name: BMC_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: bmc-credentials-secret
+                  key: password
+            command:
+            - sh
+            - -c
+            - |
+              code=$(curl -s -o /dev/null -w '%{http_code}' --connect-timeout 5 --max-time 15 \
+                -u "$BMC_USERNAME:$BMC_PASSWORD" "http://$BMC_IP:10080/redfish/v1/Systems")
+              echo "HTTP $code"
+              test "$code" = 200
+  - assert:
+      resource:
+        apiVersion: v1
+        kind: Pod
+        metadata:
+          name: (join('-', ['redfish-client', $network]))
+        status:
+          phase: Succeeded

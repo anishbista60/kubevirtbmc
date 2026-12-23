@@ -1,0 +1,89 @@
+# yaml-language-server: $schema=https://raw.githubusercontent.com/kyverno/chainsaw/v0.2.15/.schemas/json/test-chainsaw-v1alpha1.json
+apiVersion: chainsaw.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: ipmi
+spec:
+  description: Enabling IPMI rolls the agent Pod and adds the port, updating the Deployment and Service in place.
+  steps:
+  - name: create the BMC
+    use:
+      template: ../_shared/create-bmc.yaml
+  - name: enable IPMI
+    try:
+    - assert:
+        resource:
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: testvm-virtbmc
+          spec:
+            ports:
+            - name: redfish
+    - script:
+        content: kubectl get deployment testvm-virtbmc -n $NAMESPACE -o json
+        outputs:
+        - name: deployment
+          value: (json_parse($stdout))
+    - script:
+        content: kubectl get service testvm-virtbmc -n $NAMESPACE -o json
+        outputs:
+        - name: service
+          value: (json_parse($stdout))
+    - script:
+        content: kubectl get pod -l kubevirt.io/virtualmachinebmc-name=test-bmc -n $NAMESPACE -o json
+        outputs:
+        - name: pods
+          value: (json_parse($stdout).items)
+    - assert:
+        resource:
+          ($pods):
+          - spec:
+              containers:
+              - ports:
+                - name: redfish
+    - patch:
+        resource:
+          apiVersion: bmc.kubevirt.io/v1beta1
+          kind: VirtualMachineBMC
+          metadata:
+            name: test-bmc
+          spec:
+            ipmi:
+              enabled: true
+    - assert:
+        resource:
+          apiVersion: v1
+          kind: Pod
+          metadata:
+            labels:
+              kubevirt.io/virtualmachinebmc-name: test-bmc
+            (uid != $pods[0].metadata.uid): true
+          spec:
+            containers:
+            - ports:
+              - name: redfish
+              - name: ipmi
+                protocol: UDP
+    - assert:
+        resource:
+          apiVersion: apps/v1
+          kind: Deployment
+          metadata:
+            name: testvm-virtbmc
+            uid: ($deployment.metadata.uid)
+    - assert:
+        resource:
+          apiVersion: v1
+          kind: Service
+          metadata:
+            name: testvm-virtbmc
+            uid: ($service.metadata.uid)
+          spec:
+            clusterIP: ($service.spec.clusterIP)
+            ports:
+            - name: redfish
+            - name: ipmi
+              protocol: UDP
+    - assert:
+        file: ../_shared/agent-ready.yaml

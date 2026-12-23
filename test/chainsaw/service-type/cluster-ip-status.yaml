@@ -1,0 +1,10 @@
+apiVersion: bmc.kubevirt.io/v1beta1
+kind: VirtualMachineBMC
+metadata:
+  name: test-bmc
+status:
+  (clusterIP != null): true
+  (loadBalancerIP == null): true
+  (conditions[?type == 'ServiceReady']):
+  - status: "True"
+    reason: ServiceReady
